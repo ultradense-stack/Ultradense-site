@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ULTRADENSE</title>
-<meta name="claude:search" content="A single-screen page that shows the word ULTRADENSE in large white letters, set in a DIN-style German industrial typeface, centered on a black background. The letter N links to a line-drawn maze game. Similar to a minimal holding page or splash screen.">
+<meta name="claude:search" content="A single-screen page that shows the word ULTRADENSE in large white letters, set in a DIN-style German industrial typeface, centered on a black background. The letter N links to a line-drawn maze game, and on hover it grows an extra slanted bar that turns it into an M. Similar to a minimal holding page or splash screen.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600&display=swap" rel="stylesheet">
@@ -14,9 +14,13 @@ body{display:flex;align-items:center;justify-content:center;font-family:"Barlow 
 h1{margin:0;font-size:clamp(40px,13vw,190px);font-weight:600;letter-spacing:.06em;line-height:1}
 h1 a{color:inherit;text-decoration:none}
 h1 a:focus-visible{outline:2px solid #fff;outline-offset:4px}
+.m{display:inline-block;width:0;height:0;vertical-align:baseline;position:relative}
+.m svg{position:absolute;left:0;bottom:0;width:1em;height:.7em;overflow:visible;fill:currentColor;pointer-events:none;clip-path:inset(100% 0 0 0);transition:clip-path .25s ease-out}
+h1 a:hover .m svg,h1 a:focus-visible .m svg{clip-path:inset(0)}
+@media (prefers-reduced-motion:reduce){.m svg{transition:none}}
 </style>
 </head>
 <body>
-<h1>ULTRADE<a href="/maze/">N</a>SE</h1>
+<h1>ULTRADE<a href="/maze/"><span class="m" aria-hidden="true"><svg viewBox="0 0 1000 700"><polygon points="409,700 528,700 864,0 749,0"/></svg></span>N</a>SE</h1>
 </body>
 </html>
