@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maze</title>
+<meta name="claude:search" content="A first-person 3D maze game drawn only with thin white lines on black, like a wireframe dungeon crawler or an old vector arcade game. The player steps through corridors in one-point perspective and turns at junctions to find a square marked on the floor. Each level makes the maze bigger. Works with arrow keys, swipes or on-screen buttons, and has a map of the parts already walked.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#000;color:#fff}
+body{color-scheme:dark;font:17px/1.4 "Barlow Semi Condensed","DIN Alternate","Bahnschrift",Arial,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+header{width:var(--s,90vmin);display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{margin:0;font-size:24px;font-weight:600;letter-spacing:.06em;line-height:1}
+#hud{display:flex;align-items:center;gap:14px;color:#aaa;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+#wrap{position:relative;width:var(--s,90vmin);height:var(--s,90vmin)}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
+#msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px;background:rgba(0,0,0,.78)}
+#msg[hidden]{display:none}
+#msg h2{margin:0;font-size:clamp(34px,9vw,52px);font-weight:600;letter-spacing:.06em;line-height:1.05}
+#msg p{margin:0;color:#ccc;max-width:30ch}
+#msg button{margin-top:10px;padding:0 22px}
+button{font:inherit;font-weight:600;color:#fff;background:#000;border:1.5px solid #fff;border-radius:0;min-width:44px;min-height:44px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+button:active,button[aria-pressed=true]{background:#fff;color:#000}
+button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+#map{min-height:36px;padding:0 12px;font-size:15px}
+#pad{display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(2,52px);gap:8px}
+#pad button{min-height:52px}
+#pad svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:square}
+#fw{grid-column:2}
+#hint{margin:0;color:#888;font-size:15px}
+@media (pointer:fine){#pad{display:none}}
+@media (pointer:coarse){#hint{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>MAZE</h1>
+  <div id="hud"><span id="stat">Level 1</span><button id="map" aria-pressed="false">Map</button></div>
+</header>
+<div id="wrap">
+  <canvas id="cv" aria-label="First-person view of the maze"></canvas>
+  <div id="msg"><h2 id="mt">MAZE</h2><p id="mp">Find the square on the floor.</p><button id="go">Start</button></div>
+</div>
+<div id="pad">
+  <button id="fw" aria-label="Step forward" data-a="f"><svg viewBox="0 0 24 24"><polyline points="5,15 12,8 19,15"/></svg></button>
+  <button aria-label="Turn left" data-a="l"><svg viewBox="0 0 24 24"><polyline points="15,5 8,12 15,19"/></svg></button>
+  <button aria-label="Step back" data-a="b"><svg viewBox="0 0 24 24"><polyline points="5,9 12,16 19,9"/></svg></button>
+  <button aria-label="Turn right" data-a="r"><svg viewBox="0 0 24 24"><polyline points="9,5 16,12 9,19"/></svg></button>
+</div>
+<p id="hint">Arrow keys or WASD to move and turn · M for map</p>
+<script>
+{
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+const DIRS = [[0,-1],[1,0],[0,1],[-1,0]];
+const slow = matchMedia('(prefers-reduced-motion: reduce)');
+let S, cam, anim = null, q = [], showMap = false, size = 300, playing = false, last = 0;
+
+function makeMaze(n){
+  const W = 2*n+1, g = Array.from({length:W}, () => Array(W).fill(1));
+  const seen = Array.from({length:n}, () => Array(n).fill(false));
+  const st = [[0,0]]; seen[0][0] = true; g[1][1] = 0;
+  while (st.length){
+    const [cx,cy] = st[st.length-1];
+    const nb = DIRS.map(([dx,dy]) => [cx+dx, cy+dy]).filter(([x,y]) => x>=0 && y>=0 && x<n && y<n && !seen[y][x]);
+    if (!nb.length){ st.pop(); continue; }
+    const [nx,ny] = nb[Math.floor(Math.random()*nb.length)];
+    seen[ny][nx] = true;
+    g[cy+ny+1][cx+nx+1] = 0; g[2*ny+1][2*nx+1] = 0;
+    st.push([nx,ny]);
+  }
+  // knock out a few walls so there are some loops
+  let k = Math.floor(n*n/12), tries = 0;
+  while (k > 0 && tries++ < 500){
+    const x = 1+Math.floor(Math.random()*(W-2)), y = 1+Math.floor(Math.random()*(W-2));
+    if (g[y][x] !== 1 || (x+y)%2 === 0) continue;
+    const h = x%2 === 0 && g[y][x-1] === 0 && g[y][x+1] === 0;
+    const v = y%2 === 0 && g[y-1][x] === 0 && g[y+1][x] === 0;
+    if (h || v){ g[y][x] = 0; k--; }
+  }
+  return g;
+}
+
+function farthest(g, sx, sy){
+  const W = g.length, dist = Array.from({length:W}, () => Array(W).fill(-1));
+  const qq = [[sx,sy]]; dist[sy][sx] = 0; let best = [sx,sy];
+  while (qq.length){
+    const [x,y] = qq.shift();
+    if (dist[y][x] > dist[best[1]][best[0]]) best = [x,y];
+    for (const [dx,dy] of DIRS){
+      const nx = x+dx, ny = y+dy;
+      if (g[ny][nx] === 0 && dist[ny][nx] < 0){ dist[ny][nx] = dist[y][x]+1; qq.push([nx,ny]); }
+    }
+  }
+  return best;
+}
+
+function newLevel(lvl){
+  const n = Math.min(4 + 2*lvl, 22), g = makeMaze(n);
+  const [gx,gy] = farthest(g, 1, 1);
+  const d = DIRS.findIndex(([dx,dy]) => g[1+dy][1+dx] === 0);
+  const vis = g.map(r => r.map(() => 0)); vis[1][1] = 1;
+  S = {lvl, g, gx, gy, x:1, y:1, d, steps:0, time:0, vis, won:false, seenGoal:false};
+  setCam();
+}
+function setCam(){ cam = {x:S.x+.5, y:S.y+.5, a:(S.d-1)*Math.PI/2}; anim = null; q = []; }
+
+function act(a){
+  if (!playing || S.won) return;
+  if (q.length < 2) q.push(a);
+}
+function startNext(){
+  const a = q.shift(), from = {...cam}, to = {...cam};
+  let bump = false;
+  if (a === 'l' || a === 'r'){
+    S.d = (S.d + (a === 'r' ? 1 : 3)) % 4;
+    to.a = cam.a + (a === 'r' ? 1 : -1)*Math.PI/2;
+  } else {
+    const s = a === 'f' ? 1 : -1, [dx,dy] = DIRS[S.d];
+    const nx = S.x + s*dx, ny = S.y + s*dy;
+    if (S.g[ny][nx] === 0){
+      S.x = nx; S.y = ny; S.steps++; S.vis[ny][nx] = 1;
+      to.x = nx+.5; to.y = ny+.5;
+    } else bump = s;
+  }
+  const dur = slow.matches ? 0 : (bump ? 160 : 170);
+  anim = {from, to, t0: performance.now(), dur, bump};
+}
+function stepAnim(now){
+  if (!anim) return;
+  const t = anim.dur ? Math.min(1, (now - anim.t0)/anim.dur) : 1;
+  const e = t*t*(3-2*t);
+  if (anim.bump){
+    const k = .1*Math.sin(Math.PI*t)*anim.bump;
+    cam.x = anim.from.x + Math.cos(cam.a)*k; cam.y = anim.from.y + Math.sin(cam.a)*k;
+  } else {
+    cam.x = anim.from.x + (anim.to.x - anim.from.x)*e;
+    cam.y = anim.from.y + (anim.to.y - anim.from.y)*e;
+    cam.a = anim.from.a + (anim.to.a - anim.from.a)*e;
+  }
+  if (t >= 1){
+    if (anim.bump){ cam.x = anim.from.x; cam.y = anim.from.y; }
+    else { cam.x = anim.to.x; cam.y = anim.to.y; cam.a = anim.to.a; }
+    anim = null;
+    if (S.x === S.gx && S.y === S.gy) win();
+  }
+}
+
+function win(){
+  S.won = true; q = [];
+  const m = Math.floor(S.time/60), s = Math.floor(S.time%60);
+  showMsg('OUT', `Level ${S.lvl} done in ${S.steps} steps and ${m}:${String(s).padStart(2,'0')}. The next maze is bigger.`, 'Next maze');
+}
+function showMsg(t, p, b){ $('mt').textContent = t; $('mp').textContent = p; $('go').textContent = b; $('msg').hidden = false; playing = false; $('go').focus({preventScroll:true}); }
+function go(){
+  if (S.won) newLevel(S.lvl + 1);
+  $('msg').hidden = true; playing = true;
+}
+
+const D = new Float32Array(4096), I = new Int32Array(4096);
+function cast(N){
+  const {x:px, y:py, a} = cam, dx = Math.cos(a), dy = Math.sin(a), plx = -dy, ply = dx, g = S.g, W = g.length;
+  for (let k = 0; k <= N; k++){
+    const c = 2*k/N - 1, rx = dx + plx*c, ry = dy + ply*c;
+    let mx = Math.floor(px), my = Math.floor(py);
+    const ddx = rx === 0 ? 1e30 : Math.abs(1/rx), ddy = ry === 0 ? 1e30 : Math.abs(1/ry);
+    const sx = rx < 0 ? -1 : 1, sy = ry < 0 ? -1 : 1;
+    let tx = rx < 0 ? (px - mx)*ddx : (mx + 1 - px)*ddx;
+    let ty = ry < 0 ? (py - my)*ddy : (my + 1 - py)*ddy;
+    let side = 0, i = 0;
+    while (i++ < 200){
+      if (tx < ty){ tx += ddx; mx += sx; side = 0; } else { ty += ddy; my += sy; side = 1; }
+      if (mx < 0 || my < 0 || mx >= W || my >= W || g[my][mx] !== 0) break;
+    }
+    D[k] = side === 0 ? tx - ddx : ty - ddy;
+    I[k] = side === 0 ? (sx > 0 ? mx : mx + 1) * 2 : (sy > 0 ? my : my + 1) * 2 + 1;
+  }
+}
+const fog = d => Math.max(.22, Math.min(1, 1.15 - d/14));
+
+function draw(now){
+  const s = size, dpr = cv.width/s, F = s/2, cy = s/2;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle = '#000'; ctx.fillRect(0,0,s,s);
+  const N = Math.min(4000, Math.round(s));
+  cast(N);
+  const X = k => k*s/N, H = k => .5*F/Math.max(D[k], 1e-3);
+  ctx.save(); ctx.beginPath(); ctx.rect(0,0,s,s); ctx.clip();
+  ctx.lineWidth = Math.max(1.5, s/420); ctx.lineCap = 'round'; ctx.strokeStyle = '#fff';
+  let a = 0;
+  while (a <= N){
+    let b = a; while (b < N && I[b+1] === I[a]) b++;
+    ctx.globalAlpha = fog((D[a] + D[b])/2);
+    const xa = b === a ? X(a) - .5 : X(a), xb = b === a ? X(a) + .5 : X(b);
+    ctx.beginPath();
+    ctx.moveTo(xa, cy - H(a)); ctx.lineTo(xb, cy - H(b));
+    ctx.moveTo(xa, cy + H(a)); ctx.lineTo(xb, cy + H(b));
+    if (b < N){
+      const k = D[b] <= D[b+1] ? b : b + 1;
+      ctx.globalAlpha = fog(D[k]);
+      ctx.moveTo(X(k), cy - H(k)); ctx.lineTo(X(k), cy + H(k));
+    }
+    ctx.stroke();
+    a = b + 1;
+  }
+  drawGoal(N, F, cy, now);
+  ctx.restore();
+  ctx.globalAlpha = .45; ctx.lineWidth = 1; ctx.strokeRect(.5,.5,s-1,s-1); ctx.globalAlpha = 1;
+  if (showMap) drawMap(s);
+}
+
+function drawGoal(N, F, cy, now){
+  const {x:px, y:py, a} = cam, dx = Math.cos(a), dy = Math.sin(a), plx = -dy, ply = dx;
+  const inv = 1/(plx*dy - dx*ply), s = size;
+  const proj = (wx, wy) => {
+    const rx = wx - px, ry = wy - py;
+    const tx = inv*(dy*rx - dx*ry), tz = inv*(-ply*rx + plx*ry);
+    if (tz < .05) return null;
+    const sx = (s/2)*(1 + tx/tz), k = Math.round(sx/s*N);
+    if (k < 0 || k > N || tz > D[k] + .02) return null;
+    return [sx, cy + .5*F/tz];
+  };
+  const sq = r => [[S.gx+.5-r,S.gy+.5-r],[S.gx+.5+r,S.gy+.5-r],[S.gx+.5+r,S.gy+.5+r],[S.gx+.5-r,S.gy+.5+r]];
+  ctx.globalAlpha = .6 + .4*Math.sin(now/300);
+  ctx.beginPath();
+  let any = false;
+  for (const pts of [sq(.3), sq(.15)]){
+    for (let e = 0; e < 4; e++){
+      const [x0,y0] = pts[e], [x1,y1] = pts[(e+1)%4];
+      let prev = null;
+      for (let i = 0; i <= 16; i++){
+        const p = proj(x0 + (x1-x0)*i/16, y0 + (y1-y0)*i/16);
+        if (p){ any = true; prev ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+        prev = p;
+      }
+    }
+  }
+  ctx.stroke(); ctx.globalAlpha = 1;
+  if (any) S.seenGoal = true;
+}
+
+function drawMap(s){
+  const g = S.g, W = g.length, c = Math.floor(s*.86/W), o = (s - c*W)/2;
+  ctx.fillStyle = 'rgba(0,0,0,.86)'; ctx.fillRect(0,0,s,s);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1, c/8); ctx.globalAlpha = .9;
+  ctx.beginPath();
+  for (let y = 1; y < W-1; y++) for (let x = 1; x < W-1; x++){
+    if (!S.vis[y][x]) continue;
+    const X0 = o + x*c, Y0 = o + y*c;
+    if (g[y-1][x]) { ctx.moveTo(X0, Y0); ctx.lineTo(X0+c, Y0); }
+    if (g[y+1][x]) { ctx.moveTo(X0, Y0+c); ctx.lineTo(X0+c, Y0+c); }
+    if (g[y][x-1]) { ctx.moveTo(X0, Y0); ctx.lineTo(X0, Y0+c); }
+    if (g[y][x+1]) { ctx.moveTo(X0+c, Y0); ctx.lineTo(X0+c, Y0+c); }
+  }
+  ctx.stroke();
+  if (S.seenGoal){
+    ctx.globalAlpha = 1; ctx.strokeRect(o + S.gx*c + c*.25, o + S.gy*c + c*.25, c*.5, c*.5);
+  }
+  const mx = o + cam.x*c, my = o + cam.y*c, r = c*.42, a = cam.a;
+  ctx.globalAlpha = 1; ctx.fillStyle = '#fff'; ctx.beginPath();
+  ctx.moveTo(mx + Math.cos(a)*r, my + Math.sin(a)*r);
+  ctx.lineTo(mx + Math.cos(a+2.4)*r, my + Math.sin(a+2.4)*r);
+  ctx.lineTo(mx + Math.cos(a-2.4)*r, my + Math.sin(a-2.4)*r);
+  ctx.fill();
+}
+
+function hud(){
+  const m = Math.floor(S.time/60), s = Math.floor(S.time%60);
+  const txt = `Level ${S.lvl} · ${S.steps} steps · ${m}:${String(s).padStart(2,'0')}`;
+  if ($('stat').textContent !== txt) $('stat').textContent = txt;
+}
+
+function frame(now){
+  const dt = Math.min(.1, (now - (last || now))/1000); last = now;
+  if (!anim && q.length) startNext();
+  stepAnim(now);
+  if (playing && !S.won && S.steps > 0) S.time += dt;
+  draw(now); hud();
+  requestAnimationFrame(frame);
+}
+
+function layout(){
+  const head = document.querySelector('header').offsetHeight;
+  const pad = $('pad').offsetParent ? $('pad').offsetHeight + 12 : 0;
+  const hint = $('hint').offsetParent ? $('hint').offsetHeight + 12 : 0;
+  size = Math.max(200, Math.floor(Math.min(innerWidth - 24, innerHeight - 24 - head - 12 - pad - hint)));
+  document.body.style.setProperty('--s', size + 'px');
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = Math.round(size*dpr); cv.height = Math.round(size*dpr);
+}
+
+addEventListener('resize', layout);
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (!$('msg').hidden){
+    if (k === 'enter' || k === ' ' ){ e.preventDefault(); go(); }
+    return;
+  }
+  const map = {arrowup:'f', w:'f', arrowdown:'b', s:'b', arrowleft:'l', a:'l', arrowright:'r', d:'r'};
+  if (map[k]){ e.preventDefault(); if (!e.repeat || !q.length) act(map[k]); }
+  else if (k === 'm') toggleMap();
+});
+function toggleMap(){ showMap = !showMap; $('map').setAttribute('aria-pressed', showMap); }
+$('map').addEventListener('click', toggleMap);
+$('go').addEventListener('click', go);
+
+let down = null;
+cv.addEventListener('pointerdown', e => { down = {x:e.clientX, y:e.clientY}; });
+cv.addEventListener('pointerup', e => {
+  if (!down) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y; down = null;
+  if (Math.hypot(dx, dy) < 24) return act('f');
+  if (Math.abs(dx) > Math.abs(dy)) act(dx < 0 ? 'l' : 'r'); else act(dy < 0 ? 'f' : 'b');
+});
+cv.addEventListener('pointercancel', () => { down = null; });
+
+let rep = null;
+const stopRep = () => { clearInterval(rep); rep = null; };
+for (const b of document.querySelectorAll('#pad button')){
+  b.addEventListener('pointerdown', e => {
+    e.preventDefault(); stopRep(); act(b.dataset.a);
+    rep = setInterval(() => { if (!q.length) act(b.dataset.a); }, 200);
+  });
+  for (const ev of ['pointerup','pointerleave','pointercancel']) b.addEventListener(ev, stopRep);
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
+
+function start(data){
+  const v = data && data.S;
+  if (v && Array.isArray(v.g) && v.g.length > 4 && Array.isArray(v.vis)){
+    S = v; setCam();
+    if (S.won){ win(); } else { $('msg').hidden = true; playing = true; }
+  } else newLevel(1);
+  layout();
+  requestAnimationFrame(frame);
+}
+window.claude?.hot?.snapshot(() => ({S}));
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
